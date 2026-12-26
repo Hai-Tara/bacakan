@@ -1,0 +1,65 @@
+// Panggilan langsung dari iPhone ke Gemini. Kunci hanya disimpan di Safari iPhone ini.
+const BASE='https://generativelanguage.googleapis.com/v1beta';
+const TTS=['gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts','gemini-3.1-flash-tts-preview','gemini-2.5-flash-preview-tts'],PER_DAY=10,TEXT=['gemini-3.5-flash-lite','gemini-3.1-flash-lite'];
+const VOICES={Sulafat:'Hangat',Charon:'Tenang, informatif',Vindemiatrix:'Lembut',Gacrux:'Dewasa',Achird:'Ramah',Iapetus:'Jernih',Algieba:'Halus',Kore:'Tegas'};
+const STYLE='a warm, thoughtful narrator reading an essay aloud to one listener, natural pacing',sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const keep={get(k,d=null){try{const v=localStorage.getItem('b:'+k);return v===null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('b:'+k,JSON.stringify(v))}catch{}}};
+class Cut extends Error{}
+function resetAt(){ // tengah malam waktu Pasifik
+  const now=Date.now(),h=new Intl.DateTimeFormat('en-US',{timeZone:'America/Los_Angeles',hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(now).split(':').map(Number);
+  return Math.round((now+(86400-(h[0]%24*3600+h[1]*60+h[2]))*1000)/6e4)*6e4;
+}
+const quota={
+  day(){const r=resetAt();let d=keep.get('jatah');if(!d||Math.abs(d.reset-r)>36e5)d={reset:r,pakai:{}};return d},
+  add(m,n){const d=this.day();d.pakai[m]=Math.max(0,Math.min(PER_DAY,(d.pakai[m]||0)+n));keep.set('jatah',d)},
+  left(){const u=this.day().pakai;return TTS.reduce((s,m)=>s+PER_DAY-(u[m]||0),0)},
+  pick(){const u=this.day().pakai,m=TTS.find(m=>(u[m]||0)<PER_DAY);if(!m)throw Error('Jatah suara Gemini gratis hari ini habis. Terisi lagi pukul '+clock(resetAt())+'.');return m}
+};
+const clock=t=>new Date(t).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'});
+const post=(path,body,signal)=>fetch(BASE+path,{method:'POST',signal,headers:{'Content-Type':'application/json','x-goog-api-key':keep.get('kunci','')},body:JSON.stringify(body)});
+async function problem(r){const raw=await r.text();const m=raw.match(/"message"\s*:\s*"((?:[^"\\]|\\.)*)"/),d=raw.match(/"retryDelay"\s*:\s*"([\d.]+)s"/)||raw.match(/retry in ([\d.]+)s/);
+  return {msg:(m?m[1]:raw).slice(0,200),wait:d?+d[1]:0,daily:/per_?day|limit: 0\b/i.test(raw),key:r.status===401||r.status===403||/API key/i.test(raw)}}
+async function* speak(text,voice,style,signal){
+  for(let tries=0;;){
+    const model=quota.pick();let got=0,r;quota.add(model,1);
+    try{
+      r=await post('/interactions',{model,stream:true,response_format:{type:'audio'},input:[{type:'user_input',content:[{type:'text',text,annotations:[{type:'speech_metadata',style}]}]}],generation_config:{speech_config:[{voice}]}},signal);
+      if(r.ok){
+        const rd=r.body.getReader(),dec=new TextDecoder;let buf='',done=false;
+        for(;;){const x=await rd.read();if(x.done)break;buf+=dec.decode(x.value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
+          let pcm=[],n=0;
+          for(const l of lines){if(!l.startsWith('data:'))continue;const s=l.slice(5).trim();if(s==='[DONE]')continue;const ev=JSON.parse(s),de=ev.delta||{};
+            if(de.type==='audio'){const b=atob(de.data),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);pcm.push(u);n+=u.length}
+            else if(ev.event_type==='interaction.completed')done=true;else if(ev.event_type==='error')throw Error('galat suara')}
+          if(n){const u=new Uint8Array(n);let o=0;for(const p of pcm){u.set(p,o);o+=p.length}got+=n;yield new Int16Array(u.buffer,0,n>>1)}}
+        if(got&&done)return;throw Error('suara terputus');
+      }
+    }catch(e){
+      if(signal.aborted)throw e;if(got)throw new Cut;
+      if(++tries>5)throw Error('Gemini tidak bisa dihubungi. Periksa internet iPhone.');await sleep(3000*tries);continue;
+    }
+    const p=await problem(r);if(p.key){quota.add(model,-1);throw Error('Kunci Gemini ditolak. Periksa kuncinya di bagian Pengaturan.')}
+    if(p.daily||r.status===404){quota.add(model,PER_DAY);continue}
+    quota.add(model,-1);if(++tries>6)throw Error('Gemini sedang sibuk. Coba lagi beberapa menit lagi.');
+    await sleep(Math.min(60,p.wait?p.wait+1:5*tries)*1000);
+  }
+}
+async function ask(system,user,signal){
+  let last='';
+  for(const m of TEXT)for(let k=0;k<2;k++){
+    try{const r=await post(`/models/${m}:generateContent`,{systemInstruction:{parts:[{text:system}]},contents:[{role:'user',parts:[{text:user}]}],generationConfig:{temperature:.3}},signal);
+      if(r.ok){const t=(await r.json()).candidates[0].content.parts.filter(p=>!p.thought).map(p=>p.text||'').join('').trim();if(t)return t;last='kosong';continue}
+      const p=await problem(r);if(p.key)throw Object.assign(Error('Kunci Gemini ditolak. Periksa kuncinya di bagian Pengaturan.'),{stop:1});last=p.msg;if(p.daily||r.status===404)break;await sleep(Math.min(20,p.wait+1)*1000)
+    }catch(e){if(e.stop||signal&&signal.aborted)throw e;last=e.message}}
+  throw Error('Terjemahan Gemini gagal ('+last.slice(0,100)+')');
+}
+async function styleFor(title,opening){
+  try{const s=(await Promise.race([ask("You direct audiobook narrators. Given an article's title and opening, reply with ONE line of at most 25 words describing how a single narrator should read the whole piece aloud: tone, energy, pacing. Describe delivery only; never mention the topic, sound effects, accents or character voices.",title+'\n\n'+opening.slice(0,1200)),sleep(8000).then(()=>'')])).replace(/\s+/g,' ').replace(/^["' ]+|["' ]+$/g,'');
+    return s.length>10&&s.length<260?s:STYLE}catch(e){if(e.stop)throw e;return STYLE}
+}
+async function toIndonesian(paras,title,signal){
+  const n=paras.length,out=await ask(`Translate each item of the JSON array into natural, flowing Indonesian meant to be read aloud. The items are consecutive paragraphs of the article "${title}": keep meaning, tone, humour and terminology consistent. Keep names. Reply with ONLY a JSON array of exactly ${n} strings in the same order.`,JSON.stringify(paras),signal);
+  let r=null;try{r=JSON.parse(out.slice(out.indexOf('['),out.lastIndexOf(']')+1))}catch{}
+  if(Array.isArray(r)&&r.length===n&&r.every(x=>typeof x==='string'&&x.trim()))return r;
+  if(n===1)throw Error('Terjemahan Gemini tidak terbaca.');const h=n>>1;return [...await toIndonesian(paras.slice(0,h),title,signal),...await toIndonesian(paras.slice(h),title,signal)];
+}
