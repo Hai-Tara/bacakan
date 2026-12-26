@@ -33,6 +33,16 @@ function fromText(text){
   const p=text.split(/\n+/).map(clean).filter(useful);if(!p.length)throw Error('Teksnya kosong.');
   const short=p[0].length<=120&&p.length>1;return {title:short?p[0]:p[0].slice(0,70)+'…',author:'',url:'',paras:short?p.slice(1):p,preview:false,noTitle:!short};
 }
+// Isi berkas terbesar di dalam zip. Ukurannya dibaca dari daftar isi di ujung berkas (zip buatan iPhone tidak mengisinya di depan).
+async function unzip(u){
+  const d=new DataView(u.buffer,u.byteOffset,u.length);let e=u.length-22;while(e>=0&&d.getUint32(e,true)!==0x06054b50)e--;
+  if(e<0)throw Error('Artikelnya terpotong di jalan. Coba sekali lagi.');
+  let p=d.getUint32(e+16,true),best=null;
+  for(let n=d.getUint16(e+10,true);n--;){const x={how:d.getUint16(p+10,true),size:d.getUint32(p+20,true),full:d.getUint32(p+24,true),at:d.getUint32(p+42,true)};if(!best||x.full>best.full)best=x;
+    p+=46+d.getUint16(p+28,true)+d.getUint16(p+30,true)+d.getUint16(p+32,true)}
+  const a=best.at+30+d.getUint16(best.at+26,true)+d.getUint16(best.at+28,true),z=u.slice(a,a+best.size);
+  return best.how?new Uint8Array(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()):z;
+}
 const FIRST=1200,PART=3000;
 function splitLong(t,limit){
   const out=[];while(t.length>limit){let cut=0;for(const m of t.slice(0,limit).matchAll(/[.!?…]["'”’)]*\s/g))cut=m.index+m[0].length;

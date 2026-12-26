@@ -120,22 +120,23 @@ async function home(){
   $('lib').hidden=!l.length;
 }
 
-// Dari Pintasan iPhone: #b=<HTML base64> atau #t=<teks>. Bagian setelah # tidak dikirim ke server tempat halaman ini berada.
+// Dari Pintasan iPhone: #z=<zip berisi HTML, base64>, #b=<HTML base64> atau #t=<teks>. Zip karena Safari membuang alamat di atas sekitar 500 ribu huruf. Bagian setelah # tidak dikirim ke server tempat halaman ini berada.
 let pending=location.hash;
-function readHash(h){
+async function readHash(h){
   let raw=h.slice(3);try{raw=decodeURIComponent(raw)}catch{}
-  if(h.startsWith('#b=')){
+  if(/^#[bz]=/.test(h)){
     raw=raw.replace(/-/g,'+').replace(/_/g,'/').replace(/[^A-Za-z0-9+/=]/g,'');
-    raw=new TextDecoder().decode(Uint8Array.from(atob(raw),c=>c.charCodeAt(0)));
+    let u=Uint8Array.from(atob(raw),c=>c.charCodeAt(0));if(h[1]==='z')u=await unzip(u);raw=new TextDecoder().decode(u);
   }else if(!h.startsWith('#t='))return null;
   const a=/<(html|body|article|p|div)\b/i.test(raw)?fromHtml(raw):fromText(raw);
   if(a.paras.join('').length<40)throw Error('Tidak ada tulisan yang bisa dibaca dari halaman ini. Coba tempel teksnya.');
   return a;
 }
-function incoming(){
-  if(!pending)return;
+async function incoming(){
+  if(!pending)return;const mine=pending;
   $('err').textContent=$('waiting').textContent='';
-  let a=null;try{a=readHash(pending)}catch(e){$('err').textContent=e.message||'Artikelnya tidak terbaca.'}
+  let a=null;try{a=await readHash(mine)}catch(e){$('err').textContent=e.message||'Artikelnya tidak terbaca.'}
+  if(mine!==pending)return;
   if(a&&!keep.get('kunci','')){                      // kunci belum ada: artikelnya tetap menunggu
     $('waiting').textContent=`Artikel siap: ${a.title} (${a.paras.join(' ').split(/\s+/).length} kata). Langsung dibacakan setelah kunci disimpan.`;return}
   pending='';history.replaceState(null,'',location.pathname);if(a)make(a);
