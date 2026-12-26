@@ -26,6 +26,8 @@ class Tracks{
   putFrame(data,t){const h=this.held;if(h&&t>h.t)this.v.push({t0:h.t/TS,t1:t/TS,data:fragment(h.t,[{data:h.data,dur:t-h.t}])});if(data)this.held={data,t};this.onfrag()}
   sound(x){const f=new Float32Array(x.length);for(let i=0;i<x.length;i++)f[i]=x[i]/32768;const a=new AudioData({format:'f32-planar',sampleRate:TS,numberOfFrames:x.length,numberOfChannels:1,timestamp:Math.round(this.n*1e6/TS),data:f});this.ae.encode(a);a.close();this.n+=x.length}
   picture(){const f=new VideoFrame(cv,{timestamp:Math.round(this.n*1e6/TS)});this.ve.encode(f,{keyFrame:true});f.close()}
+  // Berhenti sementara: tampilkan semua yang sudah ada, trek tetap bisa disambung
+  settle(){this.cutAudio();const h=this.held;if(h&&this.at>h.t)this.putFrame(h.data,this.at)}
   async end(){await this.ae.flush();await this.ve.flush();this.cutAudio();this.putFrame(null,Math.max(this.at,(this.held?.t||0)+TS/2));this.close()}
   close(){for(const e of [this.ae,this.ve])try{e.close()}catch{}}
 }
@@ -42,25 +44,32 @@ class Job{
   async run(){
     const sig=this.ctl.signal;
     try{
-      let paras=this.paras;const style=styleFor(this.title,paras.slice(1,5).join('\n'));
+      if(!this.tr){let paras=this.paras;const style=styleFor(this.title,paras.slice(1,5).join('\n'));
       if(this.lang==='id'){this.state='menerjemahkan';this.onchange();const groups=[[]];let size=0;
         for(const p of paras){if(groups.at(-1).length&&size+p.length>(groups.length===1?1100:9000)){groups.push([]);size=0}groups.at(-1).push(p);size+=p.length}
         // kelompok pertama kecil supaya cepat mulai; sisanya diterjemahkan sambil bagian pertama dibacakan
-        this.later=groups.slice(1).map((x,i)=>sleep(i*1200).then(()=>toIndonesian(x,this.title,sig)));this.later.forEach(p=>p.catch(()=>{}));paras=await toIndonesian(groups[0],this.title,sig)}
+        this.more=groups.slice(1);this.translate();paras=await toIndonesian(groups[0],this.title,sig)}
       const sty=await style;if(sig.aborted)return;
-      this.state='membuat';this.tr=new Tracks;this.tr.onfrag=()=>this.onchange();this.cps=UNITS;this.shown='';this.last=-9;this.began=Date.now();
-      let queue=makeParts(paras);
+      this.tr=new Tracks;this.tr.onfrag=()=>this.onchange();this.cps=UNITS;this.shown='';this.last=-9;this.began=Date.now();
+      this.sty=sty;this.queue=makeParts(paras)}
+      this.state='membuat';this.error='';this.onchange();
       for(;;){
-        if(!queue.length){if(!this.later?.length)break;const more=(await Promise.all(this.later)).flat();this.later=null;queue=makeParts(more);this.total=this.doneChars+queue.reduce((s,p)=>s+p.length,0);if(!queue.length)break}
-        await this.part(queue.shift(),sty,sig);if(sig.aborted)return;
+        if(!this.queue.length){if(!this.more?.length)break;if(!this.later)this.translate();
+          let more;try{more=(await Promise.all(this.later)).flat()}catch(e){this.later=null;throw e}
+          this.more=this.later=null;this.queue=makeParts(more);this.total=this.doneChars+this.queue.reduce((s,p)=>s+p.length,0);if(!this.queue.length)break}
+        await this.part(this.queue[0],this.sty,sig);if(sig.aborted)return;this.queue.shift();
       }
       await this.tr.end();if(this.tr.error)throw this.tr.error;this.state='selesai';
-    }catch(e){if(sig.aborted)return;this.state='gagal';this.error=e.message||String(e);if(this.tr)try{await this.tr.end()}catch{}}
+    }catch(e){if(sig.aborted)return;this.error=e.message||String(e);
+      // sisanya bisa disambung lewat run() lagi, kecuali penyandinya sendiri yang rusak
+      if(this.tr?.error){this.over=true;try{await this.tr.end()}catch{}}else if(this.tr){await sleep(300);this.tr.settle()}
+      this.state='gagal'}
     this.onchange();
   }
+  translate(){const sig=this.ctl.signal;this.later=this.more.map((x,i)=>sleep(i*1200).then(()=>toIndonesian(x,this.title,sig)));this.later.forEach(p=>p.catch(()=>{}))}
   async part(text,style,sig){
-    let start=0;
-    for(let a=0;a<4;a++){
+    let start=0,ok=false;const keepRest=()=>{this.doneChars+=start;this.queue[0]=text.slice(start)};
+    for(let a=0;a<8&&!ok;a++){
       const f=new Follower(text.slice(start),this.cps),wait=[];let out=0,left=0;
       const emit=upto=>{
         while(left&&out<upto){const x=wait[0],n=Math.min(x.length,6000);const seg=x.subarray(0,n);if(n===x.length)wait.shift();else wait[0]=x.subarray(n);left-=n;
@@ -69,18 +78,19 @@ class Job{
           this.tr.sound(seg);out+=n/TS}
         if(this.tr.error)throw this.tr.error};
       try{
-        for await(const x of speak(text.slice(start),this.voice,style,sig)){
+        for await(const x of speak(text.slice(start),this.voice,style,sig,this.tr.seconds?6e5:12e4)){
           if(sig.aborted)return;f.feed(x);wait.push(x);left+=x.length;
           if(f.t-f.solved>=(f.t<20?1.5:5)){f.solve();
             if(this.tr.seconds<14){emit(f.t);this.began=Date.now()}
             else emit(Math.min(f.t-LOOK,out+Math.max(0,25+1.5*(Date.now()-this.began)/1000-this.tr.seconds)))}
         }
-        f.solve(true);emit(f.t+1);this.cps=f.cps;start=text.length;break;
+        f.solve(true);emit(f.t+1);this.cps=f.cps;start=text.length;ok=true;
       }catch(e){
-        if(!(e instanceof Cut))throw e;f.solve();emit(f.t+1);this.cps=f.cps;
-        const p=f.pos(),next=f.ends.find(x=>x>=p-10);if(next===undefined)break;start+=next;while(/\s/.test(text[start]||'x'))start++;if(start>=text.length)break;
+        if(!(e instanceof Cut)){keepRest();throw e}f.solve();emit(f.t+1);this.cps=f.cps;
+        const p=f.pos(),next=f.ends.find(x=>x>=p-10);if(next===undefined){ok=true;continue}start+=next;while(/\s/.test(text[start]||'x'))start++;ok=start>=text.length;
       }
     }
+    if(!ok){keepRest();throw Error('Suara dari Gemini terputus berkali-kali.')}
     this.doneChars+=text.length;this.tr.sound(new Int16Array(TS*.45));
   }
 }
@@ -103,7 +113,7 @@ class Player{
         if(this.i[k]<F.length){all=false;if(end<now+90)sb.appendBuffer(F[this.i[k]].data)}
       }catch(e){if(e.name==='QuotaExceededError'){try{if(now>30)sb.remove(0,now-20)}catch{}}else this.err=e}}
     if(this.ms.readyState==='open'&&!this.sb.a.updating&&!this.sb.v.updating){
-      if(s.state==='selesai'||s.state==='gagal'){const end=Math.max(s.tr.a.at(-1)?.t1||0,s.tr.v.at(-1)?.t1||0);if(Math.abs(this.ms.duration-end)>.2)try{this.ms.duration=end}catch{}if(all)try{this.ms.endOfStream()}catch{}}
+      if(s.state==='selesai'||s.over){const end=Math.max(s.tr.a.at(-1)?.t1||0,s.tr.v.at(-1)?.t1||0);if(Math.abs(this.ms.duration-end)>.2)try{this.ms.duration=end}catch{}if(all)try{this.ms.endOfStream()}catch{}}
       else if(s.estimate>this.ms.duration+5)try{this.ms.duration=s.estimate}catch{}}
   }
   destroy(){clearInterval(this.timer);for(const e of ['timeupdate','seeking','waiting'])this.v.removeEventListener(e,this.on);URL.revokeObjectURL(this.obj)}

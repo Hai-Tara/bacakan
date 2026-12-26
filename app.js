@@ -10,7 +10,7 @@ function view(){
 function button(){
   if(!job)return;
   const g=$('go'),dead=job.state==='gagal';g.disabled=!job.ready&&!dead;
-  g.textContent=dead&&!job.ready?'Coba lagi':!job.ready?(job.state==='menerjemahkan'?'Menerjemahkan…':'Menyiapkan suara…')
+  g.textContent=dead?(job.ready&&!job.over?'Lanjutkan':'Coba lagi'):!job.ready?(job.state==='menerjemahkan'?'Menerjemahkan…':'Menyiapkan suara…')
     :v.paused?'Putar melayang':pip()?'Jeda':'Melayangkan';
 }
 function draw(){
@@ -44,7 +44,10 @@ async function make(a){
   if((await shelf.list()).some(x=>x.id===id))return replay(id);
   const j=job=new Job(a,voice,lang);j.id=id;j.onchange=()=>{if(job===j)draw()};
   view();draw();scrollTo(0,0);
-  await j.run();home();
+  await work(j);
+}
+async function work(j){
+  await j.run();home();const id=j.id;
   if(j.state==='selesai'&&job===j){try{await shelf.put(j,id)}catch(e){console.warn(e)}home()}
 }
 async function replay(id){
@@ -59,7 +62,9 @@ function float(){
   }catch{}
 }
 $('go').onclick=()=>{
-  if(job.state==='gagal'&&!job.ready)return make(art);
+  if(job.state==='gagal'){
+    if(!job.ready||job.over)return make(art);
+    work(job);if(v.paused)v.play().catch(()=>{});float();return}
   if(!v.paused){pip()?v.pause():float();return}
   v.play().then(float).catch(e=>{$('err').textContent='Tidak bisa diputar: '+e.message});float();
 };
