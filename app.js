@@ -68,10 +68,17 @@ $('go').onclick=()=>{
   if(!v.paused){pip()?v.pause():float();return}
   v.play().then(float).catch(e=>{$('err').textContent='Tidak bisa diputar: '+e.message});float();
 };
+// Substack menolak diambil langsung oleh halaman lain, jadi Pintasan iPhone yang mengambil artikelnya
+function viaShortcut(link){
+  const u=new URL(link);for(const k of [...u.searchParams.keys()])if(/^(utm_|r$|triedRedirect|showWelcome)/.test(k))u.searchParams.delete(k);
+  $('err').textContent='';$('startnote').textContent='Mengambil artikel lewat Pintasan…';
+  setTimeout(()=>{$('startnote').textContent='';if(!document.hidden&&!job)$('err').textContent='Pintasan "Bacakan tanpa PC" tidak terbuka. Ketuk Bacakan lagi lalu pilih Buka, atau tempel teks artikelnya.'},15000);
+  location.href='shortcuts://run-shortcut?name='+encodeURIComponent('Bacakan tanpa PC')+'&input=text&text='+encodeURIComponent(u.href);
+}
 $('make').onclick=()=>{
   try{
     const t=$('what').value.trim();
-    if(/^https?:\/\/\S+$/.test(t))throw Error('Tautan saja tidak cukup di sini. Bagikan artikelnya dari Substack, atau tempel teksnya.');
+    const link=t.match(/https?:\/\/\S+/);if(link&&t.length-link[0].length<200&&!/\n\s*\n/.test(t))return viaShortcut(link[0]);
     make(fromText(t));
   }catch(e){$('err').textContent=e.message}
 };
