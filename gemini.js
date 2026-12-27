@@ -1,6 +1,7 @@
 // Panggilan langsung dari iPhone ke Gemini. Kunci hanya disimpan di Safari iPhone ini.
 const BASE='https://generativelanguage.googleapis.com/v1beta';
 const TTS=['gemini-3.8-flash-tts','gemini-3.8-flash-lite-tts','gemini-3.1-flash-tts-preview','gemini-2.5-flash-preview-tts'],PER_DAY=10,TEXT=['gemini-3.5-flash-lite','gemini-3.1-flash-lite'];
+const INLINE=new Set(['gemini-2.5-flash-preview-tts']); // tidak menerima anotasi gaya: gayanya ditulis di teks, dan suaranya datang sekaligus
 const VOICES={Sulafat:'Hangat',Charon:'Tenang, informatif',Vindemiatrix:'Lembut',Gacrux:'Dewasa',Achird:'Ramah',Iapetus:'Jernih',Algieba:'Halus',Kore:'Tegas'};
 const STYLE='a warm, thoughtful narrator reading an essay aloud to one listener, natural pacing',sleep=ms=>new Promise(r=>setTimeout(r,ms));
 const keep={get(k,d=null){try{const v=localStorage.getItem('b:'+k);return v===null?d:JSON.parse(v)}catch{return d}},set(k,v){try{localStorage.setItem('b:'+k,JSON.stringify(v))}catch{}}};
@@ -15,24 +16,29 @@ const quota={
   left(){const u=this.day().pakai;return TTS.reduce((s,m)=>s+PER_DAY-(u[m]||0),0)},
   sibuk:{}, // model -> boleh dicoba lagi pada (ms)
   rest(m,s){this.sibuk[m]=Date.now()+s*1000},
-  // model pertama yang masih punya jatah dan tidak sibuk; kalau semua sibuk, yang paling cepat longgar
-  pick(){const u=this.day().pakai,ok=TTS.filter(m=>(u[m]||0)<PER_DAY),b=m=>this.sibuk[m]||0,m=ok.find(m=>b(m)<=Date.now())||ok.sort((x,y)=>b(x)-b(y))[0];if(!m)throw Error('Jatah suara Gemini gratis hari ini habis. Terisi lagi pukul '+clock(resetAt())+'.');return m}
+  kabar:'',onkabar(){},say(t){if(t!==this.kabar){this.kabar=t;this.onkabar()}}, // keterangan saat pengguna menunggu
+  // Urutan: masih ada jatah dan tidak sibuk; lalu yang menurut catatan habis (catatan bisa salah, Google yang menentukan); lalu yang paling cepat longgar
+  pick(gone=new Map){const u=this.day().pakai,ok=TTS.filter(m=>!gone.has(m)),b=m=>this.sibuk[m]||0,free=ok.filter(m=>b(m)<=Date.now());
+    const m=free.find(m=>(u[m]||0)<PER_DAY)||free[0]||ok.sort((x,y)=>b(x)-b(y))[0];if(m)return m;
+    const why=[...gone.values()].find(x=>x);throw Error([...gone.values()].includes('')?'Jatah suara gratis dari Google untuk hari ini habis. Terisi lagi pukul '+clock(resetAt())+'.':'Gemini menolak permintaan suara: '+why)}
 };
 const clock=t=>new Date(t).toLocaleTimeString('id-ID',{hour:'2-digit',minute:'2-digit'});
 const post=(path,body,signal)=>fetch(BASE+path,{method:'POST',signal,headers:{'Content-Type':'application/json','x-goog-api-key':keep.get('kunci','')},body:JSON.stringify(body)});
-async function problem(r){const raw=await r.text();const m=raw.match(/"message"\s*:\s*"((?:[^"\\]|\\.)*)"/),d=raw.match(/"retryDelay"\s*:\s*"([\d.]+)s"/)||raw.match(/retry in ([\d.]+)s/);
-  return {msg:(m?m[1]:raw).slice(0,200),wait:d?+d[1]:0,daily:/per_?day|limit: 0\b/i.test(raw),key:r.status===401||r.status===403||/API key/i.test(raw)}}
+async function problem(r){const raw=await r.text();const m=raw.match(/"message"\s*:\s*"((?:[^"\\]|\\.)*)"/),d=raw.match(/"retryDelay"\s*:\s*"([\d.]+)s"/),h=raw.match(/retry in (?:(\d+)h)?(?:(\d+)m)?([\d.]+)s/);
+  return {msg:(m?m[1]:raw).slice(0,200),wait:d?+d[1]:h?(h[1]||0)*3600+(h[2]||0)*60+ +h[3]:0,daily:/per[_ ]?day|limit: 0\b/i.test(raw),key:r.status===401||r.status===403||/API key/i.test(raw)}}
 async function* speak(text,voice,style,signal,patience=12e4){
-  const began=Date.now(),late=()=>Date.now()-began>patience;
+  const began=Date.now(),late=()=>Date.now()-began>patience,gone=new Map; // model -> '' (jatah habis) atau alasan ditolak
   for(let tries=0;;){
-    const model=quota.pick(),hold=(quota.sibuk[model]||0)-Date.now();let got=0,r;
-    if(hold>0){await sleep(Math.min(hold,5000));if(signal.aborted)throw Error('batal');continue}
-    quota.add(model,1);
+    const model=quota.pick(gone),inline=INLINE.has(model),hold=(quota.sibuk[model]||0)-Date.now();let got=0,r;
+    if(hold>0){quota.say('Google sedang penuh. Dicoba lagi otomatis, tunggu saja.');await sleep(Math.min(hold,5000));if(signal.aborted)throw Error('batal');continue}
+    quota.add(model,1);quota.say(inline?'Memakai model suara cadangan, bisa sampai satu menit.':'');
+    // permintaan yang diam terlalu lama diputus supaya tidak menunggu selamanya
+    const ctl=new AbortController,stop=()=>ctl.abort();let dog;const alive=()=>{clearTimeout(dog);dog=setTimeout(stop,inline?18e4:45e3)};signal.addEventListener('abort',stop);alive();
     try{
-      r=await post('/interactions',{model,stream:true,response_format:{type:'audio'},input:[{type:'user_input',content:[{type:'text',text,annotations:[{type:'speech_metadata',style}]}]}],generation_config:{speech_config:[{voice}]}},signal);
+      r=await post('/interactions',{model,stream:true,response_format:{type:'audio'},input:[{type:'user_input',content:[inline?{type:'text',text:`Read the following text aloud, as ${style}:\n\n${text}`}:{type:'text',text,annotations:[{type:'speech_metadata',style}]}]}],generation_config:{speech_config:[{voice}]}},ctl.signal);
       if(r.ok){
-        const rd=r.body.getReader(),dec=new TextDecoder;let buf='',done=false;
-        for(;;){const x=await rd.read();if(x.done)break;buf+=dec.decode(x.value,{stream:true});const lines=buf.split('\n');buf=lines.pop();
+        const rd=r.body.getReader(),dec=new TextDecoder;let bits=[],done=false;
+        for(;;){const x=await rd.read();if(x.done)break;alive();const piece=dec.decode(x.value,{stream:true});bits.push(piece);if(!piece.includes('\n'))continue;const lines=bits.join('').split('\n');bits=[lines.pop()];
           let pcm=[],n=0;
           for(const l of lines){if(!l.startsWith('data:'))continue;const s=l.slice(5).trim();if(s==='[DONE]')continue;const ev=JSON.parse(s),de=ev.delta||{};
             if(de.type==='audio'){const b=atob(de.data),u=new Uint8Array(b.length);for(let i=0;i<b.length;i++)u[i]=b.charCodeAt(i);pcm.push(u);n+=u.length}
@@ -43,10 +49,11 @@ async function* speak(text,voice,style,signal,patience=12e4){
     }catch(e){
       if(signal.aborted)throw e;quota.rest(model,got?20:3);if(got)throw new Cut;
       if(++tries>5&&late())throw Error('Gemini tidak bisa dihubungi. Periksa internet iPhone.');await sleep(Math.min(20,2*tries)*1000);continue;
-    }
+    }finally{clearTimeout(dog);signal.removeEventListener('abort',stop)}
     const p=await problem(r);if(p.key){quota.add(model,-1);throw Error('Kunci Gemini ditolak. Periksa kuncinya di bagian Pengaturan.')}
-    if(p.daily||r.status===404){quota.add(model,PER_DAY);continue}
-    quota.add(model,-1);tries++;if(late())throw Error(`Gemini sedang sibuk (${r.status}). Coba lagi beberapa menit lagi.`);
+    if(p.daily||r.status===404){quota.add(model,PER_DAY);gone.set(model,'');continue}
+    quota.add(model,-1);if(r.status===400){console.warn(model,p.msg);gone.set(model,p.msg.slice(0,120)||'400');continue}
+    tries++;if(late())throw Error(`Gemini sedang sibuk (${r.status}). Coba lagi beberapa menit lagi.`);
     quota.rest(model,Math.min(60,p.wait?p.wait+1:10+5*tries));
   }
 }

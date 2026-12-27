@@ -19,7 +19,7 @@ function draw(){
   $('by').textContent=[job.author,mins(job.estimate||job.seconds)].filter(Boolean).join(' · ');
   $('err').textContent=job.error||'';
   $('note').textContent=job.preview?'Artikel ini khusus pelanggan, jadi yang terbaca hanya pratinjaunya. Untuk versi penuh, salin teksnya dari Substack lalu tempel di sini.'
-    :job.ready?'Setelah melayang, kembali ke Substack. Suaranya tetap jalan.':'Biasanya sekitar 15 detik.';
+    :job.ready?'Setelah melayang, kembali ke Substack. Suaranya tetap jalan.':job.state==='gagal'?'':quota.kabar||'Biasanya sekitar 15 detik.';
   if(job.ready&&!player)try{
     player=new Player(v,()=>job);
     const at=keep.get('at:'+job.id,0);
@@ -111,7 +111,7 @@ $('keyform').onsubmit=e=>{
 $('forget').onclick=()=>{if(confirm('Hapus kunci Gemini dari iPhone ini?')){clear();keep.set('kunci','');view()}};
 
 async function home(){
-  $('quota').textContent=`Sisa jatah suara hari ini: ${quota.left()} dari ${PER_DAY*TTS.length} bagian (satu artikel 2 sampai 7 bagian). Terisi lagi pukul ${clock(resetAt())}.`;
+  $('quota').textContent=`Perkiraan sisa jatah suara hari ini: ${quota.left()} dari ${PER_DAY*TTS.length} bagian (satu artikel 2 sampai 7 bagian). Terisi lagi pukul ${clock(resetAt())}.`;
   const l=await shelf.list();
   $('items').replaceChildren(...l.map(a=>{
     const b=document.createElement('button');b.className='item';b.textContent=a.title;
@@ -121,6 +121,7 @@ async function home(){
 }
 
 // Dari Pintasan iPhone: #z=<zip berisi HTML, base64>, #b=<HTML base64> atau #t=<teks>. Zip karena Safari membuang alamat di atas sekitar 500 ribu huruf. Bagian setelah # tidak dikirim ke server tempat halaman ini berada.
+quota.onkabar=()=>{if(job&&!job.ready)draw()};
 let pending=location.hash;
 async function readHash(h){
   let raw=h.slice(3);try{raw=decodeURIComponent(raw)}catch{}
