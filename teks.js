@@ -43,16 +43,16 @@ async function unzip(u){
   const a=best.at+30+d.getUint16(best.at+26,true)+d.getUint16(best.at+28,true),z=u.slice(a,a+best.size);
   return best.how?new Uint8Array(await new Response(new Blob([z]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer()):z;
 }
-const FIRST=1200,PART=3000;
+const FIRST=1200,PART=6000; // tiap bagian = satu permintaan dari jatah harian; 6000 huruf sekitar 6 sampai 8 menit suara, di bawah batas Google 655 detik
 function splitLong(t,limit){
   const out=[];while(t.length>limit){let cut=0;for(const m of t.slice(0,limit).matchAll(/[.!?…]["'”’)]*\s/g))cut=m.index+m[0].length;
     cut=cut||t.lastIndexOf(' ',limit-1)+1||limit;out.push(t.slice(0,cut).trim());t=t.slice(cut).trim()}
   return t?[...out,t]:out;
 }
-function makeParts(paras){
+function makeParts(paras,first=FIRST){
   const parts=[];let cur='';
   for(const p of paras)for(const s of splitLong(p,PART)){
-    if(cur&&cur.length+s.length+2>(parts.length?PART:FIRST)){parts.push(cur);cur=''}
+    if(cur&&cur.length+s.length+2>(parts.length?PART:first)){parts.push(cur);cur=''}
     cur=cur?cur+'\n\n'+s:s}
   return cur?[...parts,cur]:parts;
 }

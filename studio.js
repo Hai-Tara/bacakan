@@ -56,7 +56,7 @@ class Job{
       for(;;){
         if(!this.queue.length){if(!this.more?.length)break;if(!this.later)this.translate();
           let more;try{more=(await Promise.all(this.later)).flat()}catch(e){this.later=null;throw e}
-          this.more=this.later=null;this.queue=makeParts(more);this.total=this.doneChars+this.queue.reduce((s,p)=>s+p.length,0);if(!this.queue.length)break}
+          this.more=this.later=null;this.queue=makeParts(more,PART);this.total=this.doneChars+this.queue.reduce((s,p)=>s+p.length,0);if(!this.queue.length)break}
         await this.part(this.queue[0],this.sty,sig);if(sig.aborted)return;this.queue.shift();
       }
       await this.tr.end();if(this.tr.error)throw this.tr.error;this.state='selesai';

@@ -27,7 +27,7 @@ function draw(){
     if('mediaSession'in navigator)navigator.mediaSession.metadata=new MediaMetadata({title:job.title,artist:job.author||'Bacakan',artwork:[{src:'icon.png',sizes:'512x512',type:'image/png'}]});
   }catch(e){$('err').textContent=e.message}
   if(player)player.pump();
-  button();
+  button();showQuota();
 }
 function clear(){
   v.pause();if(job&&job.stop)job.stop();
@@ -111,7 +111,11 @@ $('keyform').onsubmit=e=>{
 $('forget').onclick=()=>{if(confirm('Hapus kunci Gemini dari iPhone ini?')){clear();keep.set('kunci','');view()}};
 
 function showQuota(){
-  $('quota').textContent=`Perkiraan sisa jatah suara hari ini: ${quota.left()} dari ${PER_DAY*TTS.length} bagian (satu artikel 2 sampai 7 bagian). Terisi lagi pukul ${clock(resetAt())}.`;
+  const n=quota.left(),need=job&&job.total&&job.state!=='selesai'?1+Math.ceil(Math.max(0,job.total*(job.lang==='id'?1.1:1)-FIRST)/PART):0;
+  $('quota').textContent=`Perkiraan sisa jatah suara hari ini: ${n} dari ${PER_DAY*TTS.length} bagian, kira-kira ${n*7} menit suara (1 bagian sekitar 7 menit). `+
+    (need?`Artikel ini perlu sekitar ${need} bagian. `:'')+`Terisi lagi pukul ${clock(resetAt())}.`;
+  const l=log.get();$('logbox').hidden=!l.length;
+  $('log').replaceChildren(...l.slice().reverse().map(([t,m,c,w])=>{const li=document.createElement('li');li.textContent=`${clock(t)} · ${m} · ${c} huruf · ${w}`;return li}));
 }
 async function home(){
   showQuota();
@@ -124,7 +128,7 @@ async function home(){
 }
 
 // Dari Pintasan iPhone: #z=<zip berisi HTML, base64>, #b=<HTML base64> atau #t=<teks>. Zip karena Safari membuang alamat di atas sekitar 500 ribu huruf. Bagian setelah # tidak dikirim ke server tempat halaman ini berada.
-quota.onubah=showQuota;quota.onkabar=()=>{if(job&&!job.ready)draw()};
+quota.onubah=log.onubah=showQuota;quota.onkabar=()=>{if(job&&!job.ready)draw()};
 let pending=location.hash;
 async function readHash(h){
   let raw=h.slice(3);try{raw=decodeURIComponent(raw)}catch{}
