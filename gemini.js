@@ -12,7 +12,7 @@ function resetAt(){ // tengah malam waktu Pasifik
 }
 const quota={
   day(){const r=resetAt();let d=keep.get('jatah');if(!d||Math.abs(d.reset-r)>36e5)d={reset:r,pakai:{}};return d},
-  add(m,n){const d=this.day();d.pakai[m]=Math.max(0,Math.min(PER_DAY,(d.pakai[m]||0)+n));keep.set('jatah',d)},
+  add(m,n){const d=this.day();d.pakai[m]=Math.max(0,Math.min(PER_DAY,(d.pakai[m]||0)+n));keep.set('jatah',d);this.onubah()},onubah(){},
   left(){const u=this.day().pakai;return TTS.reduce((s,m)=>s+PER_DAY-(u[m]||0),0)},
   sibuk:{}, // model -> boleh dicoba lagi pada (ms)
   rest(m,s){this.sibuk[m]=Date.now()+s*1000},

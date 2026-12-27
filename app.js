@@ -110,8 +110,11 @@ $('keyform').onsubmit=e=>{
 };
 $('forget').onclick=()=>{if(confirm('Hapus kunci Gemini dari iPhone ini?')){clear();keep.set('kunci','');view()}};
 
-async function home(){
+function showQuota(){
   $('quota').textContent=`Perkiraan sisa jatah suara hari ini: ${quota.left()} dari ${PER_DAY*TTS.length} bagian (satu artikel 2 sampai 7 bagian). Terisi lagi pukul ${clock(resetAt())}.`;
+}
+async function home(){
+  showQuota();
   const l=await shelf.list();
   $('items').replaceChildren(...l.map(a=>{
     const b=document.createElement('button');b.className='item';b.textContent=a.title;
@@ -121,7 +124,7 @@ async function home(){
 }
 
 // Dari Pintasan iPhone: #z=<zip berisi HTML, base64>, #b=<HTML base64> atau #t=<teks>. Zip karena Safari membuang alamat di atas sekitar 500 ribu huruf. Bagian setelah # tidak dikirim ke server tempat halaman ini berada.
-quota.onkabar=()=>{if(job&&!job.ready)draw()};
+quota.onubah=showQuota;quota.onkabar=()=>{if(job&&!job.ready)draw()};
 let pending=location.hash;
 async function readHash(h){
   let raw=h.slice(3);try{raw=decodeURIComponent(raw)}catch{}
